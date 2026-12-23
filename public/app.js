@@ -1,7 +1,6 @@
-
 const $=id=>document.getElementById(id);
 const invite=new URLSearchParams(location.search).get('add');
-let socket,me,peer,pc,stream,callWith,offer,queue=[];
+let socket,me,peer,pc,stream,callWith,offer,queue=[],people=[],mine,photo,unread={};
 $('auth').onsubmit=async e=>{e.preventDefault();
  const r=await fetch('/'+e.submitter.value,{method:'POST',headers:{'Content-Type':'application/json'},
   body:JSON.stringify({email:$('email').value,username:$('username').value,password:$('password').value})});
@@ -11,9 +10,9 @@ function start({token,username}){me=username;$('auth').hidden=true;$('app').hidd
  socket=io({auth:{token}});
  socket.on('connect_error',e=>{if(e.message==='auth')logout()});
  socket.once('connect',()=>{if(invite&&invite!==me)add(invite)});
- socket.on('contacts',c=>$('contacts').replaceChildren(...c.map(x=>{const b=document.createElement('button');
-  b.textContent=x.name+(x.online?' (online)':'');b.onclick=()=>open(x.name);return b})));
- socket.on('message',m=>{if(m.from===peer||m.to===peer)show(m);else alert('New message from '+m.from)});
+ socket.on('me',p=>{mine=p;paint($('myphoto'),p)});
+ socket.on('contacts',c=>{people=c;render()});
+ socket.on('message',m=>{if(m.from===peer||m.to===peer)show(m);else{unread[m.from]=(unread[m.from]||0)+1;render()}});
  socket.on('signal',signal)}
 function logout(){localStorage.removeItem('session');location.reload()}
 $('logout').onclick=logout;
@@ -21,28 +20,65 @@ const add=n=>socket.emit('add',n,err=>err&&alert(err));
 $('add').onsubmit=e=>{e.preventDefault();add($('friend').value.trim());$('friend').value=''};
 $('share').onclick=async()=>{const url=location.origin+'/?add='+me;
  if(navigator.share)navigator.share({url}).catch(()=>{});else prompt('Copy your invite link',url)};
-function open(n){peer=n;$('peer').textContent=n;socket.emit('history',n,h=>{$('msgs').replaceChildren();h.forEach(show)})}
-function show(m){const d=document.createElement('div');d.className='m'+(m.from===me?' me':'');d.textContent=m.text;$('msgs').append(d);d.scrollIntoView()}
+const el=(tag,cls,text='')=>{const e=document.createElement(tag);e.className=cls;e.textContent=text;return e};
+const time=t=>new Date(t).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});
+function paint(e,p){e.textContent=p.photo?'':p.display[0].toUpperCase();e.style.backgroundImage=p.photo?`url(${p.photo})`:''}
+function render(){const q=$('search').value.toLowerCase();
+ $('contacts').replaceChildren(...people.filter(p=>(p.name+' '+p.display.toLowerCase()).includes(q)).map(p=>{
+  const b=el('button','row'),pic=el('span','av'),mid=el('span','mid'),end=el('span','end',p.at?time(p.at):'');paint(pic,p);
+  mid.append(el('b','',p.display),el('small','',p.last||p.about));if(unread[p.name])end.append(el('i','',unread[p.name]));
+  b.append(pic,mid,end);b.onclick=()=>open(p.name);return b}));
+ if(!people.length)$('contacts').append(el('p','empty','No contacts yet. Add a username or share your invite link.'));
+ const p=people.find(x=>x.name===peer);if(p){$('peer').textContent=p.display;$('status2').textContent=p.online?'online':p.about;paint($('peerphoto'),p)}}
+$('search').oninput=render;
+function open(n){peer=n;delete unread[n];document.body.classList.add('chatting');render();
+ socket.emit('history',n,h=>{$('msgs').replaceChildren();h.forEach(show)})}
+$('back').onclick=()=>{peer=null;document.body.classList.remove('chatting')};
+function show(m){const d=el('div','m'+(m.from===me?' me':''),m.audio?'':m.text);if(m.audio){const a=el('audio','');a.controls=true;a.src=m.audio;d.append(a)}d.append(el('time','',time(m.at)));$('msgs').append(d);d.scrollIntoView()}
+$('myphoto').onclick=()=>{photo=mine.photo;$('dname').value=mine.display;$('about').value=mine.about;paint($('preview'),mine);$('uname').textContent='Username: @'+me;$('myemail').value=mine.email;$('newpass').value=$('curpass').value='';$('profile').showModal()};
+$('file').onchange=async()=>{const f=$('file').files[0];if(!f)return;
+ try{const img=await createImageBitmap(f),c=document.createElement('canvas'),n=Math.min(img.width,img.height);c.width=c.height=192;
+  c.getContext('2d').drawImage(img,(img.width-n)/2,(img.height-n)/2,n,n,0,0,192,192);
+  photo=c.toDataURL('image/jpeg',.8);paint($('preview'),{photo,display:mine.display})}catch{alert('Choose a different photo.')}};
+$('saveprofile').onclick=()=>socket.emit('profile',{display:$('dname').value,about:$('about').value,photo},err=>err?alert(err):$('profile').close());
+$('saveaccount').onclick=()=>socket.emit('account',{email:$('myemail').value,password:$('newpass').value,current:$('curpass').value},
+ err=>{alert(err||'Account saved.');if(!err)$('newpass').value=$('curpass').value=''});
+let rec;
+$('mic').onclick=async()=>{if(rec)return rec.stop();if(!peer)return;const to=peer;
+ try{const s=await navigator.mediaDevices.getUserMedia({audio:true}),parts=[];
+  rec=new MediaRecorder(s,{audioBitsPerSecond:24000});rec.ondataavailable=e=>parts.push(e.data);
+  const limit=setTimeout(()=>rec?.stop(),60000);
+  rec.onstop=()=>{clearTimeout(limit);s.getTracks().forEach(t=>t.stop());const r=new FileReader();
+   r.onload=()=>socket.emit('message',{to,audio:r.result});r.readAsDataURL(new Blob(parts,{type:rec.mimeType}));rec=null;$('mic').textContent='Record'};
+  rec.start();$('mic').textContent='Stop & send'}catch(e){alert('Could not record. '+e.name)}};
+let facing='user';
+$('mute').onclick=()=>{const t=stream?.getAudioTracks()[0];if(t){t.enabled=!t.enabled;$('mute').textContent=t.enabled?'Mute':'Unmute'}};
+$('flip').onclick=async()=>{const old=stream?.getVideoTracks()[0];if(!old)return;const next=facing==='user'?'environment':'user';old.stop();
+ let t;try{t=(await navigator.mediaDevices.getUserMedia({video:{facingMode:{exact:next}}})).getVideoTracks()[0];facing=next}
+ catch{alert('Could not switch camera.');t=(await navigator.mediaDevices.getUserMedia({video:{facingMode:facing}})).getVideoTracks()[0]}
+ if(!stream)return t.stop();
+ await pc.getSenders().find(x=>x.track?.kind==='video').replaceTrack(t);stream.removeTrack(old);stream.addTrack(t);$('local').srcObject=stream};
+$('cancel').onclick=()=>$('profile').close();
 $('send').onclick=()=>{const t=$('text').value.trim();if(t&&peer){socket.emit('message',{to:peer,text:t});$('text').value=''}};
 $('text').onkeydown=e=>{if(e.key==='Enter')$('send').click()};
 const send=d=>socket.emit('signal',{to:callWith,...d});
-async function media(video){stream=await navigator.mediaDevices.getUserMedia({audio:true,video});$('local').srcObject=stream;
+async function media(video){stream=await navigator.mediaDevices.getUserMedia({audio:true,video:video&&{facingMode:'user'}});facing='user';$('mute').textContent='Mute';$('local').srcObject=stream;
  pc=new RTCPeerConnection({iceServers:[{urls:'stun:stun.l.google.com:19302'}]});
  stream.getTracks().forEach(t=>pc.addTrack(t,stream));
  pc.onicecandidate=e=>e.candidate&&send({ice:e.candidate});
  pc.ontrack=e=>{$('remote').srcObject=e.streams[0];$('status').textContent='In call with '+callWith}}
 function screen(text,incoming){$('call').hidden=false;$('status').textContent=text;$('accept').hidden=!incoming}
-async function call(video){if(!peer||callWith)return;callWith=peer;screen('Calling '+peer+'…');
+async function call(video){if(!peer||callWith)return;callWith=peer;$('call').className=video?'video':'voice';screen('Calling '+peer+'…');
  try{await media(video);await pc.setLocalDescription();send({sdp:pc.localDescription,video})}
- catch{alert('Could not use your microphone or camera.');end()}}
+ catch(e){alert('Could not use your microphone or camera. '+e.name+': '+e.message);end()}}
 $('voice').onclick=()=>call(false);$('video').onclick=()=>call(true);
 $('accept').onclick=async()=>{$('accept').hidden=true;
  try{await media(offer.video);await pc.setRemoteDescription(offer.sdp);await flush();
-  await pc.setLocalDescription();send({sdp:pc.localDescription})}catch{alert('Could not answer the call.');end()}};
+  await pc.setLocalDescription();send({sdp:pc.localDescription})}catch(e){alert('Could not answer the call. '+e.name+': '+e.message);end()}};
 async function flush(){for(const c of queue.splice(0))await pc.addIceCandidate(c)}
 async function signal(d){
  if(d.sdp?.type==='offer'){if(callWith)return socket.emit('signal',{to:d.from,busy:true});
-  callWith=d.from;offer=d;return screen((d.video?'Video':'Voice')+' call from '+d.from,true)}
+  callWith=d.from;offer=d;$('call').className=d.video?'video':'voice';return screen((d.video?'Video':'Voice')+' call from '+d.from,true)}
  if(d.from!==callWith)return;
  if(d.bye||d.busy)return end(false);
  if(d.sdp){await pc.setRemoteDescription(d.sdp);await flush()}
