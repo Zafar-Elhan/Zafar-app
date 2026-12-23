@@ -1,1 +1,32 @@
 
+<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Zafar app</title>
+<style>
+:root{--bg:#eef1f8;--card:#fff;--ink:#17203a;--line:#d5dbea;--blue:#3150d8;--red:#c9362f}
+*{box-sizing:border-box}body{margin:0;font:16px/1.4 system-ui,sans-serif;background:var(--bg);color:var(--ink)}
+input,button{font:inherit;padding:10px 12px;border-radius:8px;border:1px solid var(--line)}
+button{background:var(--blue);color:#fff;border:0;cursor:pointer}.red{background:var(--red)}
+[hidden]{display:none!important}
+#auth{max-width:340px;margin:10vh auto;padding:20px;display:grid;gap:10px}
+#app{display:grid;grid-template-columns:280px 1fr;height:100dvh}
+aside,main{display:flex;flex-direction:column;min-height:0}aside{background:var(--card);border-right:1px solid var(--line);padding:12px;gap:8px}
+#contacts button{width:100%;text-align:left;background:none;color:var(--ink);border-bottom:1px solid var(--line);border-radius:0}
+header,footer{display:flex;gap:8px;padding:10px;background:var(--card);align-items:center}header b,footer input{flex:1;min-width:0}
+#msgs{flex:1;overflow:auto;padding:12px;display:flex;flex-direction:column;gap:6px}
+.m{background:var(--card);padding:8px 12px;border-radius:12px;max-width:75%;overflow-wrap:anywhere}.me{align-self:flex-end;background:var(--blue);color:#fff}
+#call{position:fixed;inset:0;background:#17203a;color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px}
+video{width:min(90vw,640px);max-height:55vh}#local{width:140px}
+@media(max-width:640px){#app{grid-template-columns:1fr;grid-template-rows:40% 60%}}
+</style>
+<form id="auth"><h1>Zafar app</h1>
+<input id="email" type="email" placeholder="Email" required>
+<input id="username" placeholder="Username (new accounts)">
+<input id="password" type="password" placeholder="Password (8+ characters)" required>
+<button value="register">Create account</button><button value="login">Log in</button><div id="err" role="alert"></div></form>
+<div id="app" hidden>
+<aside><b id="who"></b><button id="share">Share invite link</button>
+<form id="add"><input id="friend" placeholder="Add by username"> <button>Add</button></form><div id="contacts"></div><button id="logout">Log out</button></aside>
+<main><header><b id="peer">Choose a contact</b><button id="voice">Voice</button><button id="video">Video</button></header>
+<div id="msgs"></div><footer><input id="text" placeholder="Message"><button id="send">Send</button></footer></main></div>
+<div id="call" hidden><div id="status"></div><video id="remote" autoplay playsinline></video><video id="local" autoplay playsinline muted></video>
+<div><button id="accept">Answer</button> <button id="end" class="red">End call</button></div></div>
+<script src="/socket.io/socket.io.js"></script><script src="app.js"></script>
