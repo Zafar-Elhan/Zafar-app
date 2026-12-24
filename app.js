@@ -12,7 +12,7 @@ function start({token,username}){me=username;$('auth').hidden=true;$('app').hidd
  socket.once('connect',()=>{if(invite&&invite!==me)add(invite)});
  socket.on('me',p=>{mine=p;paint($('myphoto'),p)});
  socket.on('contacts',c=>{people=c;render()});
- socket.on('message',m=>{keep(m).catch(()=>{});if(m.from!==me)beep(880,.15);if(m.from===peer||m.to===peer)show(m);else{unread[m.from]=(unread[m.from]||0)+1;render()}});
+ socket.on('message',m=>{if(m.from!==me)beep(880,.15);if(m.from===peer||m.to===peer)show(m);else{unread[m.from]=(unread[m.from]||0)+1;render()}});
  socket.on('signal',signal)}
 function logout(){localStorage.removeItem('session');location.reload()}
 $('logout').onclick=logout;
@@ -32,12 +32,10 @@ function render(){const q=$('search').value.toLowerCase();
  const p=people.find(x=>x.name===peer);if(p){$('peer').textContent=p.display;$('status2').textContent=p.online?'online':p.about;paint($('peerphoto'),p)}}
 $('search').oninput=render;
 function open(n){peer=n;delete unread[n];document.body.classList.add('chatting');render();
- socket.emit('history',n,async h=>{let all=h;
-  try{for(const m of h)await keep(m);all=await saved(n)}catch{}
-  if(peer===n){$('msgs').replaceChildren();all.forEach(show)}})}
+ socket.emit('history',n,h=>{$('msgs').replaceChildren();h.forEach(show)})}
 $('back').onclick=()=>{peer=null;document.body.classList.remove('chatting')};
-function show(m){const d=el('div','m'+(m.from===me?' me':''),m.audio||m.file?'':m.text);if(m.file){const f=m.file,u=m.blob?URL.createObjectURL(m.blob):'/file/'+f.id;let x;
- if(/^image\/(jpeg|png|gif|webp)$/.test(f.type)){x=el('img','');x.src=u;x.alt=f.name}else if(/^video\/(mp4|webm|quicktime)$/.test(f.type)){x=el('video','');x.controls=true;x.playsInline=true;x.src=u}else{x=el('a','','📄 '+f.name);x.href=u;x.download=f.name}d.append(x);if(x.tagName!=='A')d.append(saveLink(u,f.name))}if(m.audio){const a=el('audio','');a.controls=true;a.src=m.audio;d.append(a,saveLink(m.audio,'voice-'+m.at+(m.audio.startsWith('data:audio/mp4')?'.m4a':'.webm')))}d.append(el('time','',time(m.at)));$('msgs').append(d);d.scrollIntoView()}
+function show(m){const d=el('div','m'+(m.from===me?' me':''),m.audio||m.file?'':m.text);if(m.file){const f=m.file,u='/file/'+f.id;let x;
+ if(/^image\/(jpeg|png|gif|webp)$/.test(f.type)){x=el('img','');x.src=u;x.alt=f.name}else if(/^video\/(mp4|webm|quicktime)$/.test(f.type)){x=el('video','');x.controls=true;x.playsInline=true;x.src=u}else{x=el('a','','📄 '+f.name);x.href=u;x.download=f.name}d.append(x)}if(m.audio){const a=el('audio','');a.controls=true;a.src=m.audio;d.append(a)}d.append(el('time','',time(m.at)));$('msgs').append(d);d.scrollIntoView()}
 $('myphoto').onclick=()=>{photo=mine.photo;$('dname').value=mine.display;$('about').value=mine.about;paint($('preview'),mine);$('uname').textContent='Username: @'+me;$('myemail').value=mine.email;$('newpass').value=$('curpass').value='';$('profile').showModal()};
 $('file').onchange=async()=>{const f=$('file').files[0];if(!f)return;
  try{const img=await createImageBitmap(f),c=document.createElement('canvas'),n=Math.min(img.width,img.height);c.width=c.height=192;
@@ -107,15 +105,3 @@ function theme(){const w=localStorage.wall||'',m=localStorage.mode||'',r=documen
 $('wall').onchange=()=>{localStorage.wall=$('wall').value;theme()};
 $('mode').onchange=()=>{localStorage.mode=$('mode').value;theme()};
 theme();
-const idb=new Promise((ok,no)=>{const r=indexedDB.open('zafar',1);
- r.onupgradeneeded=()=>r.result.createObjectStore('msgs',{keyPath:'key'}).createIndex('chat','chat');
- r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)});
-const done=r=>new Promise((ok,no)=>{r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)});
-const store=async mode=>(await idb).transaction('msgs',mode).objectStore('msgs');
-async function keep(m){const owner=me,other=m.from===owner?m.to:m.from,key=[owner,other,m.at,m.from];
- const old=await done((await store('readonly')).get(key));let blob=old?.blob;
- if(m.file&&!blob)try{const r=await fetch('/file/'+m.file.id);if(r.ok)blob=await r.blob()}catch{}
- await done((await store('readwrite')).put({...m,key,chat:owner+'|'+other,blob}))}
-async function saved(n){return(await done((await store('readonly')).index('chat').getAll(me+'|'+n))).sort((a,b)=>a.at-b.at)}
-function saveLink(url,name){const a=el('a','','⬇ Save');a.href=url;a.download=name;a.style.display='block';return a}
-navigator.storage?.persist?.();
