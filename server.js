@@ -1,8 +1,15 @@
 const express=require('express'),http=require('http'),fs=require('fs'),crypto=require('crypto');
 const app=express(),server=http.createServer(app),io=new (require('socket.io').Server)(server);
-let db={users:{},messages:[],sessions:{}};
-try{db=JSON.parse(fs.readFileSync('data.json'))}catch{}
-const save=()=>fs.writeFileSync('data.json',JSON.stringify(db));
+let db={users:{},messages:[],sessions:{}},mongo,timer;const memory=new Map();
+const save=()=>{if(!mongo)return fs.writeFileSync('data.json',JSON.stringify(db));
+ clearTimeout(timer);timer=setTimeout(()=>mongo.collection('state').replaceOne({_id:'main'},{users:db.users,sessions:db.sessions},{upsert:true}).catch(console.error),200)};
+const add=m=>{db.messages.push(m);if(mongo)mongo.collection('messages').insertOne({...m}).catch(console.error);else save();
+ io.to(m.from).to(m.to).emit('message',m);refresh(m.from);refresh(m.to)};
+async function init(){const uri=process.env.MONGODB_URI;
+ if(!uri){try{db=JSON.parse(fs.readFileSync('data.json'))}catch{}return}
+ const {MongoClient}=require('mongodb');mongo=(await new MongoClient(uri).connect()).db('zafar');
+ const st=await mongo.collection('state').findOne({_id:'main'});if(st){db.users=st.users;db.sessions=st.sessions}
+ db.messages=await mongo.collection('messages').find({},{projection:{_id:0}}).sort({at:1}).toArray()}
 const hash=(p,s)=>crypto.scryptSync(p,s,32).toString('hex');
 app.use(express.json());app.use(express.static('public'));
 function session(u){const t=crypto.randomBytes(24).toString('hex');db.sessions[t]=u;save();return{token:t,username:u}}
@@ -16,6 +23,19 @@ app.post('/login',(q,r)=>{const {email,password=''}=q.body;
  const e=Object.entries(db.users).find(([,x])=>x.email===email);
  if(!e||hash(String(password),e[1].salt)!==e[1].pass)return r.status(401).json({error:'Wrong email or password.'});
  r.json(session(e[0]))});
+app.post('/send',express.raw({type:()=>true,limit:'8mb'}),async(q,r)=>{
+ const me=db.sessions[q.get('x-token')],to=String(q.query.to);
+ if(!me||!db.users[me].contacts.includes(to)||!q.body?.length)return r.sendStatus(403);
+ const id=crypto.randomBytes(24).toString('hex'),name=String(q.query.name||'file').slice(0,80),type=String(q.query.type||'');
+ try{if(mongo)await mongo.collection('files').insertOne({_id:id,name,type,data:q.body});else memory.set(id,{name,type,data:q.body})}
+ catch(e){console.error(e);return r.sendStatus(500)}
+ add({from:me,to,text:name,at:Date.now(),file:{id,name,type}});r.sendStatus(200)});
+app.get('/file/:id',async(q,r)=>{const f=mongo?await mongo.collection('files').findOne({_id:q.params.id}):memory.get(q.params.id);
+ if(!f)return r.sendStatus(404);
+ const safe=/^(image\/(jpeg|png|gif|webp)|video\/(mp4|webm|quicktime))$/.test(f.type);
+ r.set({'Content-Type':safe?f.type:'application/octet-stream','X-Content-Type-Options':'nosniff','Content-Security-Policy':'sandbox'});
+ if(!safe)r.attachment(f.name);
+ r.send(Buffer.from(f.data.buffer&&mongo?f.data.buffer:f.data))});
 io.use((s,next)=>{const u=db.sessions[s.handshake.auth.token];if(!u)return next(new Error('auth'));s.data.user=u;next()});
 const online=u=>io.sockets.adapter.rooms.has(u);
 const card=u=>{const x=db.users[u];return{name:u,display:x.display||u,about:x.about||'Available',photo:x.photo||''}};
@@ -42,8 +62,8 @@ io.on('connection',s=>{const me=s.data.user,friend=u=>db.users[me].contacts.incl
  s.on('message',d=>{if(!d||!friend(d.to))return;const audio=String(d.audio||'');
   if(audio?(audio.length>700000||!/^data:audio\/(webm|mp4|ogg)[^,]*;base64,[A-Za-z0-9+\/=]+$/.test(audio)):!d.text)return;
   const m={from:me,to:d.to,text:audio?'Voice message':String(d.text).slice(0,2000),at:Date.now(),...(audio&&{audio})};
-  db.messages.push(m);save();io.to(me).to(d.to).emit('message',m);refresh(me);refresh(d.to)});
+  add(m)});
  s.on('signal',d=>{if(d&&friend(d.to))io.to(d.to).emit('signal',{...d,from:me})});
  s.on('disconnect',()=>db.users[me].contacts.forEach(refresh));
 });
-server.listen(process.env.PORT||3000,()=>console.log('Open http://localhost:'+(process.env.PORT||3000)));
+init().then(()=>server.listen(process.env.PORT||3000,()=>console.log('Open http://localhost:'+(process.env.PORT||3000))));
