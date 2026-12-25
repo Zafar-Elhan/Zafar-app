@@ -3,7 +3,7 @@
 :root{--bg:#f3f1fa;--card:#fff;--ink:#1d1a33;--soft:#6d6987;--line:#e3e0ef;--main:#5b3fd1;--mine:#e4dcff;--red:#c9362f}
 @media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#100e1a;--card:#1b182b;--ink:#eeecfa;--soft:#a29ebc;--line:#2e2a45;--main:#7b61ee;--mine:#3d3175}}
 *{box-sizing:border-box}body{margin:0;font:16px/1.4 system-ui,sans-serif;background:var(--bg);color:var(--ink)}
-input,button{font:inherit;padding:10px 14px;border-radius:22px;border:1px solid var(--line);background:var(--card);color:var(--ink)}
+input,button,select{font:inherit;padding:10px 14px;border-radius:22px;border:1px solid var(--line);background:var(--card);color:var(--ink)}
 button{background:var(--main);color:#fff;border:0;cursor:pointer}.red{background:var(--red)}[hidden]{display:none!important}
 #auth{max-width:340px;margin:8vh auto;padding:20px;display:grid;gap:10px}
 #app{display:grid;grid-template-columns:320px 1fr;height:100dvh}
@@ -17,11 +17,11 @@ aside,main{display:flex;flex-direction:column;min-height:0;min-width:0}aside{bac
 small,time,.end,.empty{color:var(--soft)}.bar small{color:#fffc}.end{font-size:12px;text-align:right}
 .end i{display:block;margin:4px 0 0 auto;width:20px;border-radius:10px;background:var(--main);color:#fff;text-align:center;font-style:normal}
 .empty{padding:16px;text-align:center}#logout{background:none;color:var(--red)}
-#msgs{flex:1;overflow:auto;padding:12px;display:flex;flex-direction:column;gap:6px}
+#msgs{flex:1;overflow:auto;padding:12px;display:flex;flex-direction:column;gap:6px;background:var(--wall,var(--bg))}
 .m{align-self:flex-start;background:var(--card);padding:7px 12px;border-radius:14px 14px 14px 3px;max-width:80%;overflow-wrap:anywhere}
 .me{align-self:flex-end;background:var(--mine);border-radius:14px 14px 3px 14px}time{font-size:11px;margin-left:8px}
 footer{display:flex;gap:8px;padding:10px}footer input{flex:1;min-width:0}
-dialog{border:0;border-radius:18px;background:var(--card);color:var(--ink);width:min(92vw,340px)}
+dialog{border:0;border-radius:18px;background:var(--card);color:var(--ink);width:min(92vw,340px);max-height:90dvh;overflow:auto}
 dialog[open]{display:grid;gap:10px;justify-items:stretch}#preview{width:110px;height:110px;font-size:40px;margin:auto}#file{max-width:100%}
 #call{position:fixed;inset:0;background:#17132b;color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px}
 video{width:min(90vw,640px);max-height:55vh}#local{width:140px}#back{display:none}
@@ -30,18 +30,17 @@ audio{display:block;max-width:220px}
 #call video{display:none}#call.video #remote{display:block;position:absolute;inset:0;width:100%;height:100%;max-height:none;object-fit:cover}
 #call.video #local{display:block;position:absolute;top:12px;right:12px;width:110px;border-radius:12px;z-index:1}
 #call.voice #remote{display:block;width:1px;height:1px;opacity:0}#call.voice #flip{display:none}
-#call>div{position:relative;z-index:1;text-shadow:0 1px 3px #000;text-align:center}#call.video{justify-content:space-between;padding:24px 8px}
-dialog{max-height:90dvh;overflow:auto}
-#msgs{background:var(--wall,var(--bg))}select{font:inherit;padding:10px;border-radius:22px;background:var(--card);color:var(--ink)}
+#call>div{position:relative;z-index:1;text-shadow:0 1px 3px #000;text-align:center;display:flex;flex-wrap:wrap;justify-content:center;gap:8px}
+#call.video{justify-content:space-between;padding:24px 8px}
 .m img,.m video{display:block;max-width:100%;max-height:260px;border-radius:8px}.m a{color:inherit}
 :root[data-theme=day]{color-scheme:light;--bg:#f3f1fa;--card:#fff;--ink:#1d1a33;--soft:#6d6987;--line:#e3e0ef;--main:#5b3fd1;--mine:#e4dcff}
 :root[data-theme=night]{color-scheme:dark;--bg:#100e1a;--card:#1b182b;--ink:#eeecfa;--soft:#a29ebc;--line:#2e2a45;--main:#7b61ee;--mine:#3d3175}
 </style>
 <form id="auth"><h1>Zafar app</h1>
-<input id="email" type="email" placeholder="Email" required>
-<input id="username" placeholder="Username (new accounts)">
-<input id="password" type="password" placeholder="Password (8+ characters)" required>
-<button value="register">Create account</button><button value="login">Log in</button><div id="err" role="alert"></div></form>
+<input id="email" type="email" placeholder="Email" autocomplete="email" required>
+<input id="username" placeholder="Username (new accounts)" autocomplete="username">
+<input id="password" type="password" placeholder="Password (8+ characters)" autocomplete="current-password" required>
+<button type="submit" value="register">Create account</button><button type="submit" value="login">Log in</button><div id="err" role="alert"></div></form>
 <div id="app" hidden>
 <aside><div class="bar"><button id="myphoto" class="av" aria-label="Edit profile"></button><div class="grow"><b>Zafar app</b><small id="who"></small></div><button id="share">Invite</button></div>
 <input id="search" placeholder="Search contacts">
@@ -50,11 +49,15 @@ dialog{max-height:90dvh;overflow:auto}
 <div id="msgs"></div><footer><button id="attach" aria-label="Send photo, video or file">📎</button><input id="pick" type="file" hidden><button id="mic" aria-label="Voice message">🎤</button><input id="text" placeholder="Message"><button id="send">Send</button></footer></main></div>
 <dialog id="profile"><b>Your profile</b><span id="preview" class="av"></span><input id="file" type="file" accept="image/*">
 <input id="dname" placeholder="Your name" maxlength="30"><input id="about" placeholder="About" maxlength="100">
-<button id="saveprofile">Save profile</button><b>Account settings</b><small id="uname"></small><input id="myemail" type="email" placeholder="Email">
-<input id="newpass" type="password" placeholder="New password (optional)"><input id="curpass" type="password" placeholder="Current password">
+<button id="saveprofile">Save profile</button><b>Account settings</b><small id="uname"></small><input id="myemail" type="email" placeholder="Email" autocomplete="email">
+<input id="newpass" type="password" placeholder="New password (optional)" autocomplete="new-password"><input id="curpass" type="password" placeholder="Current password" autocomplete="current-password">
 <b>Chat theme</b><select id="wall"><option value="">Default</option><option value="#ffd9e8">Pink</option><option value="#d9f6d5">Light green</option><option value="#f7d3d6">Rose</option><option value="#cfeaff">Sky blue</option><option value="#14121f">Dark</option></select>
 <select id="mode"><option value="">Automatic</option><option value="day">Day</option><option value="night">Night</option></select>
 <button id="saveaccount">Save account</button><button id="cancel">Close</button></dialog>
 <div id="call" hidden><div id="status"></div><video id="remote" autoplay playsinline></video><video id="local" autoplay playsinline muted></video>
-<div><button id="accept">Answer</button> <button id="mute">Mute</button> <button id="flip">Switch camera</button> <button id="end" class="red">End call</button></div></div>
-<script src="/socket.io/socket.io.js"></script><script src="app.js"></script>
+<div><button id="accept">Answer</button><button id="mute">Mute</button><button id="flip">Switch camera</button><button id="end" class="red">End call</button></div></div>
+<script src="/socket.io/socket.io.js"></script>
+<script>
+fetch('/turn').then(r=>r.ok?r.json():null).then(d=>{if(Array.isArray(d?.iceServers)&&d.iceServers.length)window.ICE_SERVERS=d.iceServers}).catch(()=>{});
+</script>
+<script src="app.js"></script>
