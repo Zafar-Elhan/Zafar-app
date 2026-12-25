@@ -1,6 +1,6 @@
 const $=id=>document.getElementById(id);
 const invite=new URLSearchParams(location.search).get('add');
-let socket,me,peer,pc,stream,callWith,offer,queue=[],people=[],mine,photo,unread={};
+let socket,me,peer,pc,stream,callWith,offer,queue=[],people=[],mine,photo,unread={},answering=false;
 $('auth').onsubmit=async e=>{e.preventDefault();
  const r=await fetch('/'+e.submitter.value,{method:'POST',headers:{'Content-Type':'application/json'},
   body:JSON.stringify({email:$('email').value,username:$('username').value,password:$('password').value})});
@@ -22,14 +22,14 @@ $('share').onclick=async()=>{const url=location.origin+'/?add='+me;
  if(navigator.share)navigator.share({url}).catch(()=>{});else prompt('Copy your invite link',url)};
 const el=(tag,cls,text='')=>{const e=document.createElement(tag);e.className=cls;e.textContent=text;return e};
 const time=t=>new Date(t).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});
-function paint(e,p){e.textContent=p.photo?'':p.display[0].toUpperCase();e.style.backgroundImage=p.photo?`url(${p.photo})`:''}
+function paint(e,p){const label=(p?.display||p?.name||'?')[0].toUpperCase();e.textContent=p?.photo?'':label;e.style.backgroundImage=p?.photo?`url(${p.photo})`:''}
 function render(){const q=$('search').value.toLowerCase();
  $('contacts').replaceChildren(...people.filter(p=>(p.name+' '+p.display.toLowerCase()).includes(q)).map(p=>{
   const b=el('button','row'),pic=el('span','av'),mid=el('span','mid'),end=el('span','end',p.at?time(p.at):'');paint(pic,p);
-  mid.append(el('b','',p.display),el('small','',p.last||p.about));if(unread[p.name])end.append(el('i','',unread[p.name]));
+  mid.append(el('b','',p.display||p.name),el('small','',p.last||p.about||''));if(unread[p.name])end.append(el('i','',unread[p.name]));
   b.append(pic,mid,end);b.onclick=()=>open(p.name);return b}));
  if(!people.length)$('contacts').append(el('p','empty','No contacts yet. Add a username or share your invite link.'));
- const p=people.find(x=>x.name===peer);if(p){$('peer').textContent=p.display;$('status2').textContent=p.online?'online':p.about;paint($('peerphoto'),p)}}
+ const p=people.find(x=>x.name===peer);if(p){$('peer').textContent=p.display||p.name;$('status2').textContent=p.online?'online':p.about;paint($('peerphoto'),p)}}
 $('search').oninput=render;
 function open(n){peer=n;delete unread[n];document.body.classList.add('chatting');render();
  socket.emit('history',n,h=>{$('msgs').replaceChildren();h.forEach(show)})}
@@ -54,16 +54,30 @@ $('mic').onclick=async()=>{if(rec)return rec.stop();if(!peer)return;const to=pee
   rec.start();$('mic').textContent='Stop & send'}catch(e){alert('Could not record. '+e.name)}};
 let facing='user';
 $('mute').onclick=()=>{const t=stream?.getAudioTracks()[0];if(t){t.enabled=!t.enabled;$('mute').textContent=t.enabled?'Mute':'Unmute'}};
-$('flip').onclick=async()=>{const old=stream?.getVideoTracks()[0];if(!old)return;const next=facing==='user'?'environment':'user';old.stop();
+$('flip').onclick=async()=>{const old=stream?.getVideoTracks()[0],sender=pc?.getSenders().find(x=>x.track?.kind==='video');if(!old||!sender)return;
+ const next=facing==='user'?'environment':'user';old.stop();
  let t;try{t=(await navigator.mediaDevices.getUserMedia({video:{facingMode:{exact:next}}})).getVideoTracks()[0];facing=next}
  catch{alert('Could not switch camera.');t=(await navigator.mediaDevices.getUserMedia({video:{facingMode:facing}})).getVideoTracks()[0]}
  if(!stream)return t.stop();
- await pc.getSenders().find(x=>x.track?.kind==='video').replaceTrack(t);stream.removeTrack(old);stream.addTrack(t);$('local').srcObject=stream};
+ await sender.replaceTrack(t);stream.removeTrack(old);stream.addTrack(t);$('local').srcObject=stream};
 $('cancel').onclick=()=>$('profile').close();
 $('send').onclick=()=>{const t=$('text').value.trim();if(t&&peer){socket.emit('message',{to:peer,text:t});$('text').value=''}};
 $('text').onkeydown=e=>{if(e.key==='Enter')$('send').click()};
 const send=d=>socket.emit('signal',{to:callWith,...d});
-async function media(video){stream=await navigator.mediaDevices.getUserMedia({audio:true,video:video&&{facingMode:'user'}});facing='user';$('mute').textContent='Mute';$('local').srcObject=stream;
+function explainMediaError(e){
+ if(e.name==='NotAllowedError')return 'Camera/mic permission was blocked by the browser or container. Open in Chrome/Safari (not an in-app browser) and allow Camera & Mic in Site Settings.';
+ if(e.name==='NotReadableError')return 'Camera or mic is already in use by another app.';
+ return `${e.name}: ${e.message}`}
+async function media(video){
+ if(!navigator.mediaDevices?.getUserMedia)throw new Error('Camera/microphone API is unavailable in this browser.');
+ const constraints={audio:true,video:video?{facingMode:'user'}:false};
+ try{stream=await navigator.mediaDevices.getUserMedia(constraints)}
+ catch(err){
+  if(video&&(err.name==='NotAllowedError'||err.name==='NotFoundError'||err.name==='NotReadableError')){
+   stream=await navigator.mediaDevices.getUserMedia({audio:true,video:false});
+   $('call').className='voice'
+  }else throw err}
+ facing='user';$('mute').textContent='Mute';$('local').srcObject=stream;
  pc=new RTCPeerConnection({iceServers:[{urls:'stun:stun.l.google.com:19302'}]});
  stream.getTracks().forEach(t=>pc.addTrack(t,stream));
  pc.onicecandidate=e=>e.candidate&&send({ice:e.candidate});
@@ -71,23 +85,28 @@ async function media(video){stream=await navigator.mediaDevices.getUserMedia({au
 function screen(text,incoming){ring(incoming);$('call').hidden=false;$('status').textContent=text;$('accept').hidden=!incoming}
 async function call(video){if(!peer||callWith)return;callWith=peer;$('call').className=video?'video':'voice';screen('Calling '+peer+'…');
  try{await media(video);await pc.setLocalDescription();send({sdp:pc.localDescription,video})}
- catch(e){alert('Could not use your microphone or camera. '+e.name+': '+e.message);end()}}
+ catch(e){alert('Could not use your microphone or camera. '+explainMediaError(e));end()}}
 $('voice').onclick=()=>call(false);$('video').onclick=()=>call(true);
-$('accept').onclick=async()=>{$('accept').hidden=true;quiet();
- try{await media(offer.video);await pc.setRemoteDescription(offer.sdp);await flush();
-  await pc.setLocalDescription();send({sdp:pc.localDescription})}catch(e){alert('Could not answer the call. '+e.name+': '+e.message);end()}};
+$('accept').onclick=async()=>{
+ if(!offer||answering)return;answering=true;$('accept').disabled=true;$('accept').hidden=true;quiet();
+ try{await media(!!offer.video);await pc.setRemoteDescription(offer.sdp);await flush();
+  await pc.setLocalDescription();send({sdp:pc.localDescription});offer=null}
+ catch(e){alert('Could not answer the call. '+explainMediaError(e));end()}
+ finally{answering=false;$('accept').disabled=false}};
 async function flush(){for(const c of queue.splice(0))await pc.addIceCandidate(c)}
 async function signal(d){
- if(d.sdp?.type==='offer'){if(callWith)return socket.emit('signal',{to:d.from,busy:true});
-  callWith=d.from;offer=d;$('call').className=d.video?'video':'voice';return screen((d.video?'Video':'Voice')+' call from '+d.from,true)}
- if(d.from!==callWith)return;
- if(d.bye||d.busy)return end(false);
- if(d.sdp){await pc.setRemoteDescription(d.sdp);await flush()}
- if(d.ice){if(pc?.remoteDescription)await pc.addIceCandidate(d.ice);else queue.push(d.ice)}}
+ try{
+  if(d.sdp?.type==='offer'){if(callWith)return socket.emit('signal',{to:d.from,busy:true});
+   callWith=d.from;offer=d;$('call').className=d.video?'video':'voice';return screen((d.video?'Video':'Voice')+' call from '+d.from,true)}
+  if(d.from!==callWith)return;
+  if(d.bye||d.busy)return end(false);
+  if(d.sdp){await pc?.setRemoteDescription(d.sdp);await flush()}
+  if(d.ice){if(pc?.remoteDescription)await pc.addIceCandidate(d.ice);else queue.push(d.ice)}
+ }catch(e){console.error('Signal error:',e)}}
 function end(tell=true){quiet();if(tell&&callWith)send({bye:true});pc?.close();stream?.getTracks().forEach(t=>t.stop());
- pc=stream=callWith=offer=null;queue=[];$('remote').srcObject=$('local').srcObject=null;$('call').hidden=true}
+ pc=stream=callWith=offer=null;answering=false;$('accept').disabled=false;queue=[];$('remote').srcObject=$('local').srcObject=null;$('call').hidden=true}
 $('end').onclick=()=>end();
-if(localStorage.session)start(JSON.parse(localStorage.session));
+if(localStorage.session){try{start(JSON.parse(localStorage.session))}catch{logout()}}
 let audioCtx,ringer;
 addEventListener('pointerdown',()=>{audioCtx||=new AudioContext();audioCtx.resume()});
 function beep(freq,len,delay=0){if(!audioCtx)return;const o=audioCtx.createOscillator(),g=audioCtx.createGain(),t=audioCtx.currentTime+delay;
@@ -97,8 +116,9 @@ function ring(incoming){quiet();const play=()=>{if(incoming){[0,.25,.5].forEach(
 $('attach').onclick=()=>{if(peer)$('pick').click()};
 $('pick').onchange=async()=>{const f=$('pick').files[0],to=peer;$('pick').value='';if(!f||!to)return;
  if(f.size>8e6)return alert('Choose a file smaller than 8 MB.');$('attach').textContent='⏳';
- try{const r=await fetch('/send?'+new URLSearchParams({to,name:f.name,type:f.type}),{method:'POST',body:f,
-  headers:{'Content-Type':'application/octet-stream','x-token':JSON.parse(localStorage.session).token}});if(!r.ok)throw 0}
+ try{const tok=JSON.parse(localStorage.session||'{}').token||'';
+  const r=await fetch('/send?'+new URLSearchParams({to,name:f.name,type:f.type}),{method:'POST',body:f,
+   headers:{'Content-Type':'application/octet-stream','x-token':tok}});if(!r.ok)throw 0}
  catch{alert('Could not send the file.')}$('attach').textContent='📎'};
 function theme(){const w=localStorage.wall||'',m=localStorage.mode||'',r=document.documentElement;
  w?r.style.setProperty('--wall',w):r.style.removeProperty('--wall');m?r.dataset.theme=m:delete r.dataset.theme;$('wall').value=w;$('mode').value=m}
