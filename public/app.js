@@ -1,5 +1,6 @@
 const $=id=>document.getElementById(id);
 const invite=new URLSearchParams(location.search).get('add');
+const ICE_SERVERS=window.ICE_SERVERS||[{urls:'stun:stun.l.google.com:19302'}];
 let socket,me,peer,pc,stream,callWith,offer,queue=[],people=[],mine,photo,unread={},answering=false;
 $('auth').onsubmit=async e=>{e.preventDefault();
  const r=await fetch('/'+e.submitter.value,{method:'POST',headers:{'Content-Type':'application/json'},
@@ -77,11 +78,23 @@ async function media(video){
    stream=await navigator.mediaDevices.getUserMedia({audio:true,video:false});
    $('call').className='voice'
   }else throw err}
- facing='user';$('mute').textContent='Mute';$('local').srcObject=stream;
- pc=new RTCPeerConnection({iceServers:[{urls:'stun:stun.l.google.com:19302'}]});
+ facing='user';$('mute').textContent='Mute';
+ $('local').playsInline=true;$('local').muted=true;$('local').srcObject=stream;
+ $('remote').playsInline=true;$('remote').autoplay=true;
+ pc=new RTCPeerConnection({iceServers:ICE_SERVERS});
  stream.getTracks().forEach(t=>pc.addTrack(t,stream));
  pc.onicecandidate=e=>e.candidate&&send({ice:e.candidate});
- pc.ontrack=e=>{quiet();$('remote').srcObject=e.streams[0];$('status').textContent='In call with '+callWith}}
+ pc.oniceconnectionstatechange=()=>{
+  console.log('ICE state:',pc.iceConnectionState,'PC state:',pc.connectionState);
+  if(pc.iceConnectionState==='failed'){$('status').textContent='Connection failed (TURN/network blocked)';end()}
+ };
+ pc.ontrack=e=>{
+  quiet();
+  const rem=$('remote');
+  rem.playsInline=true;rem.autoplay=true;rem.srcObject=e.streams[0];
+  rem.play().catch(()=>{});
+  $('status').textContent='In call with '+callWith
+ }}
 function screen(text,incoming){ring(incoming);$('call').hidden=false;$('status').textContent=text;$('accept').hidden=!incoming}
 async function call(video){if(!peer||callWith)return;callWith=peer;$('call').className=video?'video':'voice';screen('Calling '+peer+'…');
  try{await media(video);await pc.setLocalDescription();send({sdp:pc.localDescription,video})}
